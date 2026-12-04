@@ -1,0 +1,65 @@
+name: Build unsigned iOS IPA
+
+on:
+  # workflow_dispatch only works for workflows on the default branch, so the
+  # feature branch also builds on every push. This keeps main untouched.
+  push:
+    branches: [feature/ios-unsigned-ipa]
+  workflow_dispatch:
+
+jobs:
+  ios:
+    runs-on: macos-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: yarn
+
+      - name: Install JS dependencies
+        run: yarn install --frozen-lockfile
+
+      - name: Generate native iOS project
+        working-directory: apps/expo
+        run: npx expo prebuild --platform ios --clean
+
+      - name: Archive (unsigned)
+        working-directory: apps/expo/ios
+        run: |
+          set -euo pipefail
+          WORKSPACE=$(ls -d *.xcworkspace | head -n1)
+          SCHEME="${WORKSPACE%.xcworkspace}"
+          xcodebuild archive \
+            -workspace "$WORKSPACE" \
+            -scheme "$SCHEME" \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -archivePath "$RUNNER_TEMP/Stump.xcarchive" \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY=""
+
+      - name: Check for libc++ symbol missing on iPadOS 17
+        run: |
+          set -euo pipefail
+          APP=$(ls -d "$RUNNER_TEMP"/Stump.xcarchive/Products/Applications/*.app)
+          BIN="$APP/$(basename "$APP" .app)"
+          xcodebuild -version
+          if nm -u "$BIN" | grep -q '__from_native_exception_pointer'; then
+            echo "::error::Binary needs a libc++ symbol that iPadOS 17.x does not provide"
+            exit 1
+          fi
+
+      - name: Package IPA
+        run: |
+          set -euo pipefail
+          mkdir -p out/Payload
+          cp -R "$RUNNER_TEMP"/Stump.xcarchive/Products/Applications/*.app out/Payload/
+          cd out && zip -qry Stump-unsigned.ipa Payload
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Stump-unsigned-ipa
+          path: out/Stump-unsigned.ipa
