@@ -17,6 +17,13 @@ workflows:
           node --version
       - name: Install JS dependencies
         script: yarn install --frozen-lockfile --network-timeout 600000
+      - name: Patch react-native-turbo-image for deployment target 16.4
+        script: |
+          set -euo pipefail
+          F=node_modules/react-native-turbo-image/ios/TurboImageView.swift
+          grep -n 'visualLookUp' "$F"
+          sed -i '' 's/\.text,\.machineReadableCode,\.visualLookUp/.text,.machineReadableCode/' "$F"
+          if grep -q 'visualLookUp' "$F"; then echo "patch did not apply"; exit 1; fi
       - name: Generate native iOS project
         script: |
           cd apps/expo
