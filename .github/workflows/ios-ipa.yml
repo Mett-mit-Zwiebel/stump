@@ -32,6 +32,15 @@ jobs:
       - name: Install JS dependencies
         run: yarn install --frozen-lockfile --network-timeout 600000
 
+      # expo-modules-jsi targets Xcode 27, but runners only have up to Xcode 26.x.
+      # Its Swift 6 strict-concurrency check fails there, so build it in Swift 5 mode.
+      - name: Patch expo-modules-jsi for Xcode 26
+        run: |
+          set -euo pipefail
+          F=node_modules/expo-modules-jsi/apple/Package.swift
+          sed -i '' 's/swiftLanguageModes: \[\.v6\]/swiftLanguageModes: [.v5]/' "$F"
+          grep -n 'swiftLanguageModes' "$F"
+
       - name: Generate native iOS project
         working-directory: apps/expo
         run: npx expo prebuild --platform ios --clean
