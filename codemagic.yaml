@@ -1,0 +1,53 @@
+workflows:
+  ios-unsigned-ipa:
+    name: Stump unsigned iOS IPA
+    instance_type: mac_mini_m2
+    max_build_duration: 90
+    environment:
+      # expo-modules-jsi needs Xcode 26.4+ / 27, so take the newest available.
+      xcode: latest
+      node: 24
+      cocoapods: default
+    scripts:
+      - name: Show toolchain versions
+        script: |
+          xcodebuild -version
+          swift --version
+          node --version
+      - name: Install JS dependencies
+        script: yarn install --frozen-lockfile --network-timeout 600000
+      - name: Generate native iOS project
+        script: |
+          cd apps/expo
+          npx expo prebuild --platform ios --clean
+      - name: Archive (unsigned)
+        script: |
+          set -euo pipefail
+          cd apps/expo/ios
+          WORKSPACE=$(ls -d *.xcworkspace | head -n1)
+          SCHEME="${WORKSPACE%.xcworkspace}"
+          xcodebuild archive \
+            -workspace "$WORKSPACE" \
+            -scheme "$SCHEME" \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -archivePath "$CM_BUILD_DIR/build/Stump.xcarchive" \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY=""
+      - name: Check for libc++ symbol missing on iPadOS 17
+        script: |
+          set -euo pipefail
+          APP=$(ls -d "$CM_BUILD_DIR"/build/Stump.xcarchive/Products/Applications/*.app)
+          BIN="$APP/$(basename "$APP" .app)"
+          if nm -u "$BIN" | grep -q '__from_native_exception_pointer'; then
+            echo "Binary needs a libc++ symbol that iPadOS 17.x does not provide"
+            exit 1
+          fi
+      - name: Package IPA
+        script: |
+          set -euo pipefail
+          mkdir -p "$CM_BUILD_DIR/out/Payload"
+          cp -R "$CM_BUILD_DIR"/build/Stump.xcarchive/Products/Applications/*.app "$CM_BUILD_DIR/out/Payload/"
+          cd "$CM_BUILD_DIR/out" && zip -qry Stump-unsigned.ipa Payload
+    artifacts:
+      - out/Stump-unsigned.ipa
