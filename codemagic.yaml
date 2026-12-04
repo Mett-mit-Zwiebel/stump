@@ -9,6 +9,11 @@ workflows:
       xcode: 26.4
       node: 24
       cocoapods: default
+      vars:
+        # No Sentry account here: skip the source map / debug symbol upload phases
+        # and do not fail the build if sentry-cli complains.
+        SENTRY_DISABLE_AUTO_UPLOAD: "true"
+        SENTRY_ALLOW_FAILURE: "true"
     scripts:
       - name: Show toolchain versions
         script: |
@@ -48,8 +53,10 @@ workflows:
           RC=$?
           set -e
           if [ "$RC" -ne 0 ]; then
-            echo "=== xcodebuild failed (exit $RC), error lines: ==="
-            grep -n -E "error:|fatal error|Undefined symbol|Command .* failed" "$LOG" | cut -c1-500 | head -40
+            echo "=== xcodebuild failed (exit $RC), error lines without sentry-cli trace: ==="
+            grep -v 'sentry-cli - ' "$LOG" | grep -n -E "error:|fatal error|Undefined symbol|Command .* failed|Metro|bundle" | cut -c1-500 | head -40
+            echo "=== last 40 log lines: ==="
+            tail -n 40 "$LOG" | cut -c1-400
             exit "$RC"
           fi
       - name: Check for libc++ symbol missing on iPadOS 17
