@@ -29,6 +29,16 @@ workflows:
           grep -n 'visualLookUp' "$F"
           sed -i '' 's/\.text,\.machineReadableCode,\.visualLookUp/.text,.machineReadableCode/' "$F"
           if grep -q 'visualLookUp' "$F"; then echo "patch did not apply"; exit 1; fi
+      # lib/filesystem.ts builds `new Directory(widgetsDirectory)` at module load. Without
+      # the app group entitlement widgetsDirectory is null, Directory throws, and the app
+      # dies at startup. Fall back to the cache directory so it also runs without it.
+      - name: Fall back to the cache directory when there is no app group
+        script: |
+          set -euo pipefail
+          F=apps/expo/lib/filesystem.ts
+          grep -n "Platform.OS === 'android' ? cacheDirectory : widgetsDirectory" "$F"
+          sed -i '' "s/Platform.OS === 'android' ? cacheDirectory : widgetsDirectory/Platform.OS === 'android' || !widgetsDirectory ? cacheDirectory : widgetsDirectory/" "$F"
+          grep -n "!widgetsDirectory" "$F"
       - name: Generate native iOS project
         script: |
           cd apps/expo
