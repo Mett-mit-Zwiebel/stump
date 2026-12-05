@@ -59,6 +59,60 @@ workflows:
             tail -n 40 "$LOG" | cut -c1-400
             exit "$RC"
           fi
+      # TrollStore keeps the entitlements that are embedded in the binary, but an
+      # unsigned build has none (app group, wifi-info, ...). Sign ad-hoc and embed
+      # them from the files that expo prebuild generated.
+      - name: Embed entitlements with an ad-hoc signature
+        script: |
+          set -euo pipefail
+          APP=$(ls -d "$CM_BUILD_DIR"/build/Stump.xcarchive/Products/Applications/*.app)
+          IOS="$CM_BUILD_DIR/apps/expo/ios"
+          WORK="$CM_BUILD_DIR/ents"
+          mkdir -p "$WORK"
+
+          echo "=== entitlement files from prebuild ==="
+          find "$IOS" -maxdepth 2 -name "*.entitlements" -not -path "*/Pods/*" | while read -r f; do
+            echo "## $f"; cat "$f"
+          done
+
+          # prep <entitlements-in> <entitlements-out> <bundle-id>: resolve Xcode variables
+          prep() {
+            sed -e "s/\$(PRODUCT_BUNDLE_IDENTIFIER)/$3/g" \
+                -e 's/\$(AppIdentifierPrefix)//g' \
+                -e 's/\$(TeamIdentifierPrefix)//g' "$1" > "$2"
+            if grep -q '\$(' "$2"; then echo "WARNING: unresolved variable in $1"; grep -n '\$(' "$2"; fi
+          }
+
+          # Nested code first: frameworks, dylibs, then app extensions, then the app.
+          find "$APP" -type d -name "*.framework" -prune -print0 | while IFS= read -r -d '' f; do
+            codesign --force --sign - --timestamp=none "$f"
+          done
+          find "$APP" -type f -name "*.dylib" -print0 | while IFS= read -r -d '' f; do
+            codesign --force --sign - --timestamp=none "$f"
+          done
+
+          for X in "$APP"/PlugIns/*.appex; do
+            [ -d "$X" ] || continue
+            N=$(basename "$X" .appex)
+            E=$(find "$IOS" -maxdepth 2 -name "$N.entitlements" -not -path "*/Pods/*" | head -n1)
+            if [ -n "$E" ]; then
+              BID=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$X/Info.plist")
+              prep "$E" "$WORK/$N.plist" "$BID"
+              codesign --force --sign - --timestamp=none --entitlements "$WORK/$N.plist" "$X"
+            else
+              echo "no entitlements file for extension $N"
+              codesign --force --sign - --timestamp=none "$X"
+            fi
+          done
+
+          N=$(basename "$APP" .app)
+          E="$IOS/$N/$N.entitlements"
+          BID=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$APP/Info.plist")
+          prep "$E" "$WORK/$N.plist" "$BID"
+          codesign --force --sign - --timestamp=none --entitlements "$WORK/$N.plist" "$APP"
+
+          echo "=== embedded entitlements of the app ==="
+          codesign -d --entitlements :- "$APP"
       - name: Check for libc++ symbol missing on iPadOS 17
         script: |
           set -euo pipefail
